@@ -11,6 +11,7 @@ import { GAME_TYPES, OVER, SPREAD, UNDER } from '@shared/common/constants'
 import { SportBookSettingType } from '@shared/common/types'
 import { DataCrawlType } from '@shared/common/types'
 
+import { isSkipByGameCommission } from '../lib/checkGameCommission'
 import { TABLE_NAME_BY_PLATFORM } from '../platform/platform.config'
 
 import { calculateProfit } from '@/worker/lib/calculateProfit'
@@ -86,6 +87,20 @@ async function handleCombinationPlatform(
 
     if (isValidData(dataCrawlPlatform2) == false) continue
 
+    if (
+      isSkipByGameCommission(
+        dataCrawlPlatform1.home_over,
+        dataCrawlPlatform1.away_under,
+        settingInfo
+      ) ||
+      isSkipByGameCommission(
+        dataCrawlPlatform2.home_over,
+        dataCrawlPlatform2.away_under,
+        settingInfo
+      )
+    )
+      continue
+
     const profitCombos = [
       {
         odd1: dataCrawlPlatform1.home_over,
@@ -119,7 +134,7 @@ async function handleCombinationPlatform(
       const profitResult = calculateProfit(Number(odd1), Number(odd2))
       if (profitResult.status !== 'OK') continue
 
-      const checkOdds = checkOddsSetting(odd1, odd2, profitResult.profit)
+      const checkOdds = checkOddsSetting(odd1, odd2)
       if (checkOdds.ErrorCode == 1) continue
 
       const score =
