@@ -70,7 +70,6 @@ async function handleCombinationPlatform(
     if (!league || !home || !away) continue
 
     const isRunning = settingInfo.gameType === GAME_TYPES.RUNNING
-    if (isRunning && !score) continue
 
     if (isValidData(dataCrawlPlatform1) == false) continue
 
@@ -84,6 +83,7 @@ async function handleCombinationPlatform(
     }) as DataCrawlType
 
     if (!dataCrawlPlatform2) continue
+    if (isRunning && !score && !dataCrawlPlatform2.score) continue
 
     if (isValidData(dataCrawlPlatform2) == false) continue
 
