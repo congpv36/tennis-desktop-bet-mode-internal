@@ -1,9 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import https from 'https'
+import { setTimeout as delay } from 'timers/promises'
 
+import { Account } from '@db/model'
 import { XMLParser } from 'fast-xml-parser'
 import { HttpsProxyAgent } from 'https-proxy-agent'
+import fetch, { RequestInit } from 'node-fetch'
 
 import { SPREAD, TARGET_TYPE, TOTAL } from '@shared/common/constants'
 import { AccountType } from '@shared/common/types'
@@ -11,8 +14,6 @@ import { TYPE_ODD } from '@shared/main/constants'
 import { OPTIONS_PROXY } from '@shared/main/constants'
 
 import { isProxyConfigValid } from '@/worker/lib/isProxyConfigValid'
-
-const FINAL_URL = 'https://m407.mos077.com/'
 
 export const SINGBET_VER = '7f61a85292d7ce95165d15c0bf1cd21f_1792043030050'
 
@@ -22,10 +23,56 @@ export const SINGBET_USER_AGENT =
 export const SINGBET_BASE_COOKIE =
   'protocolstr=aHR0cHM=; loadBB=WQ==; test=aW5pdA; CookieChk=WQ; iorChgSw=WQ==; cu=Tg; cuipv6=Tg; ipv6=Tg'
 
-export function buildPlatformUrl_SingBet(account: AccountType, type: string) {
-  const isMosDomain = /^https:\/\/mos\d{3}\.com\/$/.test(account.loginURL)
+const VIEW_ONLY_FLAG_SINGBET = 'VIEW_ONLY'
 
-  const baseUrl = isMosDomain ? FINAL_URL : account.loginURL
+export const VIEW_ONLY_MESSAGE_SINGBET =
+  'Your account has been changed to "View Only" access. Odds are still updated, betting is disabled.'
+
+export const getViewOnlyFields_SingBet = (
+  viewOnly?: boolean
+): { hdToken: string; [key: string]: string | number } =>
+  viewOnly ? { hdToken: VIEW_ONLY_FLAG_SINGBET, checkBoxBet: 0 } : { hdToken: '' }
+
+export const isViewOnly_SingBet = (account: AccountType) =>
+  Account.findOne<AccountType>({ id: account.id })?.hdToken === VIEW_ONLY_FLAG_SINGBET
+
+const RETRY_DELAYS = [1000, 2000]
+
+export async function fetchWithRetry_SingBet(url: string, options: RequestInit) {
+  for (const retryDelay of RETRY_DELAYS) {
+    try {
+      return await fetch(url, options)
+    } catch (error: any) {
+      if (error?.code !== 'ECONNRESET') throw error
+      await delay(retryDelay)
+    }
+  }
+
+  return fetch(url, options)
+}
+
+export const getBaseUrl_SingBet = (account: AccountType) => account.host || account.loginURL
+
+export async function resolveHost_SingBet(account: AccountType) {
+  const agent = getProxyAgent_SingBet(account)
+
+  const res = await fetchWithRetry_SingBet(account.loginURL, {
+    headers: {
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'en-US,en;q=0.9',
+      'User-Agent': SINGBET_USER_AGENT,
+      ...(account.customIP ? { 'X-Forwarded-For': account.customIP } : {})
+    },
+    agent: (url) => (url.protocol === 'http:' && agent instanceof https.Agent ? undefined : agent),
+    timeout: 15000
+  })
+  await res.text()
+
+  return `${new URL(res.url).origin}/`
+}
+
+export function buildPlatformUrl_SingBet(account: AccountType, type: string) {
+  const baseUrl = getBaseUrl_SingBet(account)
 
   const urlMap: Record<string, string> = {
     BASE: `${baseUrl}transform.php?ver=${SINGBET_VER}`,
@@ -262,8 +309,8 @@ export const fetchOptions = (account: AccountType, proxyAgent?: any) => ({
     Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
     'Accept-Language':
       'en-US,en;q=0.9,th;q=0.8,zh-CN;q=0.7,zh;q=0.6,ja;q=0.5,cs;q=0.4,zh-TW;q=0.3,ms;q=0.2',
-    Origin: account.loginURL,
-    Referer: `${account.loginURL}transform.php?ver=${SINGBET_VER}`,
+    Origin: getBaseUrl_SingBet(account),
+    Referer: `${getBaseUrl_SingBet(account)}transform.php?ver=${SINGBET_VER}`,
     'User-Agent': SINGBET_USER_AGENT,
     ...(account.customIP ? { 'X-Forwarded-For': account.customIP } : {})
   },

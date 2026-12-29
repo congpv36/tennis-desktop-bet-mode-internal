@@ -20,7 +20,7 @@ import { systemLogToFile } from '@/worker/lib/systemLogToFile'
 import { PLATFORM } from '@/worker/platform/platform.config'
 import { getBalanceSingBet } from '@/worker/platform/SingBet/actions/getBalance'
 import { getDataSingBet } from '@/worker/platform/SingBet/actions/getData'
-import { handlePlay } from '@/worker/platform/SingBet/helper'
+import { getViewOnlyFields_SingBet, handlePlay } from '@/worker/platform/SingBet/helper'
 
 let gameType: string | null = null
 
@@ -36,6 +36,18 @@ port.on('message', async (action: string) => {
     }
   }
 })
+
+const notify = (
+  account: AccountType,
+  message: string,
+  options?: Parameters<typeof logAndNotify>[3]
+) =>
+  logAndNotify(
+    port,
+    account,
+    account.hdToken ? `[View Only - No Bet] ${message}` : message,
+    options
+  )
 
 const handleCrawlData = async () => {
   while (true) {
@@ -74,7 +86,7 @@ const fnCrawlData = async (account: AccountType) => {
     if (!accountInfo) return
 
     if (accountInfo.typeCrawl !== gameType) {
-      await logAndNotify(port, account, 'GameType changed, check box refresh to sync.', {
+      await notify(account, 'GameType changed, check box refresh to sync.', {
         fields: { status: STATUS_ACCOUNT.EXIT }
       })
 
@@ -82,33 +94,44 @@ const fnCrawlData = async (account: AccountType) => {
       return
     }
 
-    const { ErrorCode, Message, credit, cashBalance, outstanding, givenCredit, currency } =
-      await getBalanceSingBet(account)
+    const {
+      ErrorCode,
+      Message,
+      credit,
+      cashBalance,
+      outstanding,
+      givenCredit,
+      currency,
+      viewOnly
+    } = await getBalanceSingBet(account)
 
     if (ErrorCode != 0) throw new Error(`Request Get Balance SingBet Failed ${Message}`)
 
-    await logAndNotify(port, account, `Balance updated: ${credit} ${currency}`, {
-      fields: { credit, cashBalance, outstanding, givenCredit, currency }
+    const viewOnlyFields = getViewOnlyFields_SingBet(viewOnly)
+    account.hdToken = viewOnlyFields.hdToken
+
+    await notify(account, `Balance updated: ${credit} ${currency}`, {
+      fields: {
+        credit,
+        cashBalance,
+        outstanding,
+        givenCredit,
+        currency,
+        ...viewOnlyFields
+      }
     })
 
     if (!isAccountActive(account.id)) return
 
-    await logAndNotify(port, account, `Get Tennis ${gameType}...`, {
+    await notify(account, `Get Tennis ${gameType}...`, {
       strictMatch: { orderID: 1, platformName: PLATFORM.SINGBET }
     })
 
     const { code, message, data } = await getDataSingBet(account, gameType)
 
     if (code == 1) {
-      if (isAccountActive(account.id)) {
-        Account.update(
-          { id: account.id },
-          {
-            textLog: message
-          }
-        )
-        port.postMessage({ type: 'DataUpdateAccount', idAccount: account.id })
-      }
+      await notify(account, message)
+
       clearTable(PLATFORM.SINGBET)
 
       port.postMessage({
@@ -121,7 +144,7 @@ const fnCrawlData = async (account: AccountType) => {
 
     if (code != 0) throw new Error(`Request Get Data SingBet Failed ${message}`)
 
-    await logAndNotify(port, account, message)
+    await notify(account, message)
 
     await handleData({ data, account })
   } catch (error) {
@@ -142,10 +165,10 @@ const handleData = async ({ data, account }) => {
   const eventsLength = Object.keys(data).length
   const isRunning = gameType === GAME_TYPES.RUNNING
 
-  for (const [eventIndex, event] of data.entries()) {
+  for (const [eventIndex, event] of Object.values<any>(data).entries()) {
     if (!isAccountActive(account.id)) return
     if (!checkGameType(account.platformName, gameType)) {
-      await logAndNotify(port, account, 'GameType changed during crawl, stop processing.')
+      await notify(account, 'GameType changed during crawl, stop processing.')
       return
     }
 
@@ -212,8 +235,7 @@ const handleData = async ({ data, account }) => {
     }
 
     const timeEventEnd = new Date().getTime()
-    await logAndNotify(
-      port,
+    await notify(
       account,
       `Handle Data Event. (${eventIndex + 1}/${eventsLength}, ${timeEventEnd - timeEventStart}ms)`
     )
@@ -224,10 +246,7 @@ const handleData = async ({ data, account }) => {
     platformName: PLATFORM.SINGBET
   })
   const timeEnd = new Date().getTime()
-  await logAndNotify(
-    port,
-    account,
-    `Event processing completed. (${eventsLength}, ${timeEnd - timeStart}ms)`,
-    { strictMatch: { orderID: 1, platformName: PLATFORM.SINGBET } }
-  )
+  await notify(account, `Event processing completed. (${eventsLength}, ${timeEnd - timeStart}ms)`, {
+    strictMatch: { orderID: 1, platformName: PLATFORM.SINGBET }
+  })
 }
